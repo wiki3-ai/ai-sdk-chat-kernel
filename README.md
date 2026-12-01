@@ -162,6 +162,8 @@ Use `%chat list <provider>` to see all available models for each provider.
 
 ## Development
 
+Node.js 22.12+, 24+, or 26+ is required to build and test the project.
+
 ```bash
 # Install npm dependencies (updates package-lock.json)
 npm install

@@ -9,9 +9,9 @@ dependencies = []
 
 [build-system]
 requires = [
-    "hatchling>=1.5.0",
-    "jupyterlab>=4.4.0,<5",
-    "hatch-jupyter-builder>=0.5",
+    "hatchling>=1.33.0",
+    "jupyterlab>=4.6.6,<5",
+    "hatch-jupyter-builder>=0.10.0",
 ]
 build-backend = "hatchling.build"
 
@@ -30,7 +30,7 @@ artifacts = ["labextension"]
 "labextension" = "share/jupyter/labextensions/@wiki3-ai/ai-sdk-chat-kernel"
 
 [tool.hatch.build.hooks.jupyter-builder]
-dependencies = ["hatch-jupyter-builder>=0.5"]
+dependencies = ["hatch-jupyter-builder>=0.10.0"]
 build-function = "hatch_jupyter_builder.npm_builder"
 ensured-targets = ["labextension/package.json"]
 skip-if-exists = ["labextension/package.json"]

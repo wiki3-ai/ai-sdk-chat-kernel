@@ -3,6 +3,9 @@
   "version": "0.4.0.dev4",
   "description": "AI SDK chat kernel for JupyterLite using Vercel AI SDK",
   "type": "module",
+  "engines": {
+    "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
+  },
   "main": "dist/index.js",
   "files": [
     "labextension/**/*"
@@ -26,27 +29,30 @@
     "test:all": "npm run test:unit && npm run test:integration"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^3.0.0",
-    "@ai-sdk/google": "^3.0.0",
-    "@ai-sdk/openai": "^3.0.0",
-    "@browser-ai/core": "^2.0.0",
-    "@browser-ai/transformers-js": "^2.0.0",
-    "@browser-ai/web-llm": "^2.0.0",
-    "@jupyterlab/application": "^4.4.10",
-    "@jupyterlab/coreutils": "^6.5.0",
-    "@jupyterlab/services": "^7.5.0",
-    "@jupyterlite/kernel": "^0.6.4",
-    "@mlc-ai/web-llm": "^0.2.80",
-    "ai": "^6.0.0",
-    "zod": "^4.2.1"
+    "@ai-sdk/anthropic": "^4.0.112",
+    "@ai-sdk/google": "^4.0.129",
+    "@ai-sdk/openai": "^4.0.126",
+    "@browser-ai/core": "^3.0.4",
+    "@browser-ai/transformers-js": "^3.0.5",
+    "@browser-ai/web-llm": "^3.0.4",
+    "@jupyterlab/application": "^4.6.6",
+    "@jupyterlab/coreutils": "^6.6.6",
+    "@jupyterlab/services": "^7.6.6",
+    "@jupyterlite/kernel": "^0.8.7",
+    "@mlc-ai/web-llm": "^0.2.89",
+    "ai": "^7.0.186",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@jupyterlab/galata": "^5.5.1",
-    "@playwright/test": "^1.57.0",
-    "@types/node": "^20.0.0",
-    "esbuild": "^0.20.0",
-    "typescript": "^5.0.0",
-    "vitest": "^4.0.15"
+    "@jupyterlab/galata": "^5.6.6",
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "sanitize-html": "^2.18.2"
   },
   "jupyterlab": {
     "extension": true,
