@@ -363,6 +363,23 @@ export function getNextFallbackProvider(failedProvider: string): string | null {
 // ============================================================================
 
 /**
+ * Get the context_window_size for a WebLLM model from prebuiltAppConfig.
+ * Returns the value from the model's overrides, or 4096 as a fallback.
+ */
+export async function getWebLLMModelContextSize(modelId: string): Promise<number> {
+  try {
+    const { prebuiltAppConfig } = await import('@mlc-ai/web-llm');
+    const record = prebuiltAppConfig.model_list.find((m: any) => m.model_id === modelId);
+    if (record?.overrides?.context_window_size) {
+      return record.overrides.context_window_size;
+    }
+  } catch (error) {
+    console.warn('[providers] Failed to read context window size from prebuiltAppConfig:', error);
+  }
+  return 4096; // Default fallback
+}
+
+/**
  * Get all WebLLM models from prebuiltAppConfig (cached per session)
  */
 export async function getWebLLMModels(): Promise<ModelInfo[]> {

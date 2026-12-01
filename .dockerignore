@@ -1,0 +1,13 @@
+# Build context for .devcontainer/Dockerfile (context is the repo root).
+# Keep the context small: node_modules alone is >1 GB.
+.git
+node_modules
+dist
+lib
+labextension
+_output
+playwright-report
+test-results
+*.log
+*-log.txt
+.jupyterlite.doit.db

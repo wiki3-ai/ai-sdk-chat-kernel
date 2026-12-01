@@ -32,6 +32,19 @@ Integration tests run in a headless browser using [Playwright](https://playwrigh
 2. Start a local server serving the JupyterLite site
 3. Install Playwright browsers
 
+The prebuilt site lives in `_output/` (gitignored). Refresh its copy of the kernel after
+changing `src/`:
+
+```bash
+npm run build:prod
+rm -rf _output/extensions/@wiki3-ai/ai-sdk-chat-kernel
+cp -r labextension _output/extensions/@wiki3-ai/ai-sdk-chat-kernel
+```
+
+> Inside the dev container (`.devcontainer/`) step 3 is already done: the
+> Dockerfile installs the Chromium system libraries and `postCreateCommand`
+> runs `npm ci && npx playwright install chromium`. On the host you need:
+
 ```bash
 # Install Playwright browsers (first time only)
 npx playwright install chromium
@@ -43,9 +56,9 @@ npx playwright install-deps
 **Run integration tests:**
 ```bash
 # Start JupyterLite server first (in another terminal)
-cd ../docs && python -m http.server 8000
+cd _output && python -m http.server 8000
 
-# Run tests
+# Run tests (JUPYTERLITE_URL defaults to http://localhost:8000)
 npm run test:integration
 
 # Run with browser visible
@@ -95,7 +108,7 @@ jobs:
       
       - uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '24'
           
       - name: Install dependencies
         run: npm ci
@@ -111,10 +124,10 @@ jobs:
         
       - name: Build JupyterLite
         run: jupyter lite build
-        
+
       - name: Start server and run integration tests
         run: |
-          python -m http.server 8000 --directory docs &
+          python -m http.server 8000 --directory _output &
           sleep 5
           npm run test:integration
         working-directory: ai-sdk-chat-kernel

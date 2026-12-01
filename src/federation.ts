@@ -14,6 +14,7 @@ import {
   getNextFallbackProvider,
   releaseWebLLMInstance,
   getWebLLMPoolStatus,
+  getWebLLMModelContextSize,
   type ModelInfo,
   type ProgressReport,
   type ProviderInstance
@@ -338,6 +339,12 @@ const container = {
           // Progress output callback (set by parent kernel)
           private onProgress: ((text: string) => void) | null = null;
 
+          // Configurable step limit for tool-calling loops (default 10)
+          private maxStepCount: number = 10;
+
+          // Context window size in tokens (read from model config on session creation)
+          private contextWindowSize: number = 4096;
+
           // MCP Tools registry - maps tool pack names to their tools
           private enabledToolPacks: Set<string> = new Set();
           private toolPacksCache: Map<string, Record<string, any>> = new Map();
@@ -351,6 +358,23 @@ const container = {
            */
           setProgressCallback(callback: (text: string) => void): void {
             this.onProgress = callback;
+          }
+
+          /**
+           * Get/set the max step count for tool-calling loops
+           */
+          getMaxStepCount(): number {
+            return this.maxStepCount;
+          }
+          setMaxStepCount(n: number): void {
+            this.maxStepCount = n;
+          }
+
+          /**
+           * Get the context window size (in tokens) for the active model
+           */
+          getContextWindowSize(): number {
+            return this.contextWindowSize;
           }
 
           /**
@@ -446,6 +470,16 @@ const container = {
               if (result.webllmModelId) {
                 this.activeWebLLMModelId = result.webllmModelId;
                 console.debug(`[AIChatKernel] Tracking WebLLM instance: ${result.webllmModelId}`);
+                // Read context window size from model config
+                const ctxSize = await getWebLLMModelContextSize(result.webllmModelId);
+                this.contextWindowSize = ctxSize;
+                console.info(`[AIChatKernel] Context window size for ${result.webllmModelId}: ${ctxSize} tokens`);
+              } else if (providerName === 'browser-ai/core') {
+                // Browser AI models typically have limited context
+                this.contextWindowSize = 4096;
+              } else {
+                // Cloud providers have large context windows
+                this.contextWindowSize = 128000;
               }
               
               console.info(`[AIChatKernel] Session created successfully: ${providerName}/${modelName}`);
@@ -817,8 +851,10 @@ const container = {
             );
 
             // Truncate large tool results to avoid overflowing browser model context windows.
+            // Scale max chars based on actual context window size (~4 chars per token, use half of window for tool results).
+            const toolResultMaxChars = Math.max(1000, Math.floor(this.contextWindowSize * 4 / 2));
             // Returns a serialized summary string of at most maxChars characters.
-            const summarizeToolResult = (toolResult: any, maxChars: number = 4000): string => {
+            const summarizeToolResult = (toolResult: any, maxChars: number = toolResultMaxChars): string => {
               if (!toolResult) return '';
               if (typeof toolResult === 'string') return toolResult.substring(0, maxChars);
               // Wiki content: extract key fields, truncate wikitext
@@ -831,55 +867,132 @@ const container = {
               return json.substring(0, maxChars) + (json.length > maxChars ? '\n...[truncated]' : '');
             };
 
+            // Helper: check if an error is a context window overflow
+            const isContextOverflow = (err: any): boolean => {
+              const msg = String(err?.message || err || '').toLowerCase();
+              return msg.includes('context_window_size') ||
+                     msg.includes('context window') ||
+                     msg.includes('contextwindowsize') ||
+                     msg.includes('exceed') && msg.includes('context') ||
+                     msg.includes('too many tokens') ||
+                     msg.includes('prompt is too long');
+            };
+
+            // Helper: truncate a prompt to approximately fit the context window
+            const truncatePrompt = (text: string, maxTokensApprox: number): string => {
+              // Rough estimate: 4 chars per token
+              const maxChars = maxTokensApprox * 4;
+              if (text.length <= maxChars) return text;
+              const half = Math.floor(maxChars / 2);
+              return text.substring(0, half) + 
+                '\n\n[... content truncated to fit context window ...]\n\n' + 
+                text.substring(text.length - half);
+            };
+
             // Use streamText from AI SDK with abort signal
-            const result = await streamText({
-              model: this.languageModel,
-              prompt: prompt,
-              abortSignal: abortSignal,
-              ...(hasTools ? { tools, stopWhen: stepCountIs(5) } : {}),
-            });
+            let result;
+            try {
+              result = await streamText({
+                model: this.languageModel,
+                prompt: prompt,
+                abortSignal: abortSignal,
+                ...(hasTools ? { tools, stopWhen: stepCountIs(this.maxStepCount) } : {}),
+              });
+            } catch (err: any) {
+              // If context overflow on the initial prompt, truncate and retry without tools
+              if (isContextOverflow(err)) {
+                console.warn(`[AIChatKernel] Context overflow on initial prompt (${this.contextWindowSize} tokens window), truncating and retrying`);
+                if (onChunk) {
+                  onChunk('⚠️ Prompt too long for context window, truncating...\n\n');
+                }
+                // Use 75% of context window for the prompt, leave room for response
+                const truncated = truncatePrompt(prompt, Math.floor(this.contextWindowSize * 0.75));
+                result = await streamText({
+                  model: this.languageModel,
+                  prompt: truncated,
+                  abortSignal: abortSignal,
+                  // No tools on retry to minimize token usage
+                });
+              } else {
+                throw err;
+              }
+            }
 
             let fullText = "";
             const toolResults: Array<{ name: string; args: any; result: any }> = [];
 
             // Process the full stream including tool calls and results
-            for await (const part of result.fullStream) {
-              // Check for abort between chunks
-              if (abortSignal?.aborted) {
-                console.debug('[AIChatKernel] Streaming aborted by user');
-                throw new DOMException('Aborted', 'AbortError');
-              }
+            try {
+              for await (const part of result.fullStream) {
+                // Check for abort between chunks
+                if (abortSignal?.aborted) {
+                  console.debug('[AIChatKernel] Streaming aborted by user');
+                  throw new DOMException('Aborted', 'AbortError');
+                }
 
-              if (part.type === 'text-delta') {
-                const textDelta = (part as any).textDelta ?? (part as any).text ?? '';
-                fullText += textDelta;
-                if (onChunk && textDelta) {
-                  onChunk(textDelta);
-                }
-              } else if (part.type === 'tool-call') {
-                const args = (part as any).args ?? (part as any).input ?? {};
-                console.debug(`[AIChatKernel] Tool call: ${part.toolName}`, args);
-                if (onChunk) {
-                  onChunk(`\n🔧 Calling tool: ${part.toolName}...\n`);
-                }
-              } else if (part.type === 'tool-result') {
-                const toolResult = (part as any).result ?? (part as any).output ?? null;
-                const args = (part as any).args ?? (part as any).input ?? {};
-                console.debug(`[AIChatKernel] Tool result from ${part.toolName}:`, toolResult);
-                toolResults.push({ name: part.toolName, args, result: toolResult });
-                if (onToolCall) {
-                  onToolCall(part.toolName, args, toolResult);
-                }
-                if (onChunk) {
-                  onChunk(`✓ ${part.toolName} completed\n`);
-                  if (toolResult && typeof toolResult === 'object') {
-                    if (toolResult.wikitext) {
-                      onChunk(`📄 Retrieved: "${toolResult.pageTitle}" (${toolResult.wikitext.length} characters)\n\n`);
-                    } else if (toolResult.pageTitle) {
-                      onChunk(`📄 Page: ${toolResult.pageTitle}\n\n`);
+                if (part.type === 'text-delta') {
+                  const textDelta = (part as any).textDelta ?? (part as any).text ?? '';
+                  fullText += textDelta;
+                  if (onChunk && textDelta) {
+                    onChunk(textDelta);
+                  }
+                } else if (part.type === 'tool-call') {
+                  const args = (part as any).args ?? (part as any).input ?? {};
+                  console.debug(`[AIChatKernel] Tool call: ${part.toolName}`, args);
+                  if (onChunk) {
+                    onChunk(`\n🔧 Calling tool: ${part.toolName}...\n`);
+                  }
+                } else if (part.type === 'tool-result') {
+                  const toolResult = (part as any).result ?? (part as any).output ?? null;
+                  const args = (part as any).args ?? (part as any).input ?? {};
+                  console.debug(`[AIChatKernel] Tool result from ${part.toolName}:`, toolResult);
+                  toolResults.push({ name: part.toolName, args, result: toolResult });
+                  if (onToolCall) {
+                    onToolCall(part.toolName, args, toolResult);
+                  }
+                  if (onChunk) {
+                    onChunk(`✓ ${part.toolName} completed\n`);
+                    if (toolResult && typeof toolResult === 'object') {
+                      if (toolResult.wikitext) {
+                        onChunk(`📄 Retrieved: "${toolResult.pageTitle}" (${toolResult.wikitext.length} characters)\n\n`);
+                      } else if (toolResult.pageTitle) {
+                        onChunk(`📄 Page: ${toolResult.pageTitle}\n\n`);
+                      }
                     }
                   }
                 }
+              }
+            } catch (streamErr: any) {
+              // Handle context overflow during streaming (tool results pushed context over limit)
+              if (isContextOverflow(streamErr) && fullText.trim()) {
+                // We got some text before overflow - return what we have with a warning
+                console.warn('[AIChatKernel] Context overflow during streaming, returning partial response');
+                if (onChunk) {
+                  onChunk('\n\n⚠️ Response truncated: context window limit reached.\n');
+                }
+                fullText += '\n\n[Response truncated due to context window limit]';
+              } else if (isContextOverflow(streamErr)) {
+                // No text yet - truncate prompt and retry without tools
+                console.warn('[AIChatKernel] Context overflow during streaming with no output, retrying with truncation');
+                if (onChunk) {
+                  onChunk('⚠️ Context overflow, retrying with shorter prompt...\n\n');
+                }
+                const truncated = truncatePrompt(prompt, Math.floor(this.contextWindowSize * 0.75));
+                const retry = await streamText({
+                  model: this.languageModel,
+                  prompt: truncated,
+                  abortSignal: abortSignal,
+                });
+                for await (const part of retry.fullStream) {
+                  if (abortSignal?.aborted) throw new DOMException('Aborted', 'AbortError');
+                  if (part.type === 'text-delta') {
+                    const textDelta = (part as any).textDelta ?? (part as any).text ?? '';
+                    fullText += textDelta;
+                    if (onChunk && textDelta) onChunk(textDelta);
+                  }
+                }
+              } else {
+                throw streamErr; // Re-throw non-context errors
               }
             }
 
@@ -907,12 +1020,38 @@ const container = {
                 onChunk('📝 Synthesizing answer...\n\n');
               }
 
-              const synthesis = await streamText({
-                model: this.languageModel,
-                prompt: followUp,
-                abortSignal: abortSignal,
-                // No tools — plain text generation only
-              });
+              let synthesis;
+              try {
+                synthesis = await streamText({
+                  model: this.languageModel,
+                  prompt: followUp,
+                  abortSignal: abortSignal,
+                  // No tools — plain text generation only
+                });
+              } catch (err: any) {
+                // Context overflow on follow-up: truncate tool results more aggressively
+                if (isContextOverflow(err)) {
+                  console.warn('[AIChatKernel] Context overflow on follow-up, using aggressive truncation');
+                  if (onChunk) {
+                    onChunk('⚠️ Tool results too large, truncating further...\n\n');
+                  }
+                  const shortSections = toolResults.map(tr => {
+                    const summary = summarizeToolResult(tr.result, Math.floor(toolResultMaxChars / 4));
+                    return `--- ${tr.name} ---\n${summary}`;
+                  }).join('\n\n');
+                  const shortFollowUp = truncatePrompt(
+                    `Question: ${prompt.substring(0, 500)}\n\nTool results:\n${shortSections}\n\nAnswer concisely.`,
+                    Math.floor(this.contextWindowSize * 0.75)
+                  );
+                  synthesis = await streamText({
+                    model: this.languageModel,
+                    prompt: shortFollowUp,
+                    abortSignal: abortSignal,
+                  });
+                } else {
+                  throw err;
+                }
+              }
 
               for await (const part of synthesis.fullStream) {
                 if (abortSignal?.aborted) {
@@ -1042,6 +1181,7 @@ const container = {
   %chat model <name>              - Set model (provider-specific)
   %chat key                       - Prompt securely for API key (recommended)
   %chat key <api-key>             - Set API key (visible in cell - not recommended)
+  %chat steps [n]                 - Show/set max tool-call steps (default: 10)
   %chat list                      - List available providers with support status
   %chat list <provider>           - List models for a provider
   %chat list <provider> --filter <pattern>  - Filter models by name pattern
@@ -1058,13 +1198,15 @@ Examples:
   %chat mcp enable wiki-query     (enables Wikipedia fetching tools)
   %chat provider openai --key     (prompts securely for key)
   %chat model gpt-4o-mini
+  %chat steps 15                  (allow up to 15 tool-call iterations)
 
 Note: 
 - 'browser-ai/core' uses Chrome/Edge Browser AI (Gemini Nano/Phi-4 Mini)
 - 'browser-ai/webllm' uses WebLLM for local inference via WebGPU
 - Use '%chat mcp enable wiki-query' to let the AI fetch Wikipedia content
 - API keys can be set in Settings > AI SDK Chat Kernel
-- Use '%chat key' or '--key' to enter keys via secure dialog`;
+- Use '%chat key' or '--key' to enter keys via secure dialog
+- Context window size is read from model config automatically`;
             }
 
             // %chat list [provider] [--filter <pattern>] [--low-resource]
@@ -1177,7 +1319,7 @@ Note:
               let status = "";
               
               if (config.sessionActive) {
-                status = `Active session:\n  Provider: ${config.provider}\n  Model: ${config.model}`;
+                status = `Active session:\n  Provider: ${config.provider}\n  Model: ${config.model}\n  Context window: ${this.chat.getContextWindowSize()} tokens\n  Max tool steps: ${this.chat.getMaxStepCount()}`;
               } else {
                 status = "No active session yet.";
               }
@@ -1208,6 +1350,20 @@ Note:
               }
               
               return status;
+            }
+
+            // %chat steps [n] - show or set the max tool-call step limit
+            const stepsMatch = trimmed.match(/^%chat\s+steps(?:\s+(\d+))?$/);
+            if (stepsMatch) {
+              if (stepsMatch[1]) {
+                const n = parseInt(stepsMatch[1], 10);
+                if (n < 1 || n > 50) {
+                  return `Step limit must be between 1 and 50. Current: ${this.chat.getMaxStepCount()}`;
+                }
+                this.chat.setMaxStepCount(n);
+                return `Max tool-call steps set to ${n}.`;
+              }
+              return `Max tool-call steps: ${this.chat.getMaxStepCount()}\nContext window: ${this.chat.getContextWindowSize()} tokens\n\nUsage: %chat steps <n>  (1-50)`;
             }
 
             // %chat key [api-key] - if no key provided, prompt securely

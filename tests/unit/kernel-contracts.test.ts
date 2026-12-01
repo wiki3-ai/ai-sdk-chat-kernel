@@ -198,6 +198,85 @@ describe('AIChatKernel class contracts', () => {
       expect(federationTs).toContain('thinkRegex');
     });
   });
+
+  describe('Configurable step limit', () => {
+    it('should have maxStepCount property', () => {
+      expect(federationTs).toContain('maxStepCount');
+      expect(federationTs).toMatch(/private maxStepCount.*= 10/);
+    });
+
+    it('should use maxStepCount in stopWhen', () => {
+      expect(federationTs).toContain('stepCountIs(this.maxStepCount)');
+    });
+
+    it('should have getMaxStepCount method', () => {
+      expect(federationTs).toContain('getMaxStepCount()');
+    });
+
+    it('should have setMaxStepCount method', () => {
+      expect(federationTs).toContain('setMaxStepCount(n');
+    });
+
+    it('should have %chat steps magic command', () => {
+      expect(federationTs).toContain('stepsMatch');
+      expect(federationTs).toContain('%chat steps');
+    });
+  });
+
+  describe('Context window management', () => {
+    it('should have contextWindowSize property', () => {
+      expect(federationTs).toContain('contextWindowSize');
+      expect(federationTs).toMatch(/private contextWindowSize.*= 4096/);
+    });
+
+    it('should read context window size from model config', () => {
+      expect(federationTs).toContain('getWebLLMModelContextSize');
+    });
+
+    it('should have getContextWindowSize method', () => {
+      expect(federationTs).toContain('getContextWindowSize()');
+    });
+
+    it('should scale tool result truncation by context window', () => {
+      expect(federationTs).toContain('toolResultMaxChars');
+      expect(federationTs).toContain('this.contextWindowSize');
+    });
+
+    it('should set cloud provider context to 128K', () => {
+      expect(federationTs).toContain('contextWindowSize = 128000');
+    });
+
+    it('should show context window in %chat status', () => {
+      expect(federationTs).toContain('Context window:');
+    });
+  });
+
+  describe('Context overflow error handling', () => {
+    it('should have isContextOverflow helper', () => {
+      expect(federationTs).toContain('isContextOverflow');
+    });
+
+    it('should have truncatePrompt helper', () => {
+      expect(federationTs).toContain('truncatePrompt');
+    });
+
+    it('should catch context overflow on initial streamText', () => {
+      // The send() method wraps streamText in try/catch for context overflow
+      expect(federationTs).toContain('Context overflow on initial prompt');
+    });
+
+    it('should catch context overflow during streaming', () => {
+      expect(federationTs).toContain('Context overflow during streaming');
+    });
+
+    it('should catch context overflow on follow-up synthesis', () => {
+      expect(federationTs).toContain('Context overflow on follow-up');
+    });
+
+    it('should retry with truncated prompt on overflow', () => {
+      expect(federationTs).toContain('truncatePrompt(prompt');
+    });
+  });
 });
 
 describe('Compiled bundle integrity', () => {
@@ -227,5 +306,20 @@ describe('Compiled bundle integrity', () => {
   it('should contain progress comm support', () => {
     expect(federationSource).toContain('ProgressCommManager');
     expect(federationSource).toContain('ai-sdk-chat-kernel:progress');
+  });
+
+  it('should contain configurable step count', () => {
+    expect(federationSource).toContain('maxStepCount');
+    expect(federationSource).toContain('stepCountIs');
+  });
+
+  it('should contain context overflow handling', () => {
+    expect(federationSource).toContain('isContextOverflow');
+    expect(federationSource).toContain('truncatePrompt');
+    expect(federationSource).toContain('contextWindowSize');
+  });
+
+  it('should import getWebLLMModelContextSize', () => {
+    expect(federationSource).toContain('getWebLLMModelContextSize');
   });
 });

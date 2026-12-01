@@ -213,3 +213,10 @@ cython_debug/
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+
+# Playwright
+playwright-report/
+test-results/
+
+# Local debug logs
+*-log.txt

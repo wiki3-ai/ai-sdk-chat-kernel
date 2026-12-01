@@ -1,6 +1,11 @@
 {
     "name": "Develop with JupyterLite in JupyterLab",
-    "image": "quay.io/jupyter/minimal-notebook:lab-4.5.0",
+    // Dockerfile bumps the JupyterLab base image and adds the Chromium system
+    // libraries required by the Playwright integration tests.
+    "build": {
+        "dockerfile": "Dockerfile",
+        "context": ".."
+    },
     "forwardPorts": [
         8888,
         8000,
@@ -27,6 +32,9 @@
         "MYST_PORT": "3000"
         // "RESTARTABLE": "yes"
     },
-    "postCreateCommand": "mamba install -y -c conda-forge jupyterlite mystmd nodejs nodeenv && pip install -e ."
+    // nodejs >= 24 is required by package.json "engines" (and the toolchain:
+    // TypeScript 7, Vitest 5). jupyterlite is pinned to match the
+    // @jupyterlite/kernel dependency above.
+    "postCreateCommand": "mamba install -y -c conda-forge jupyterlite=0.8.7 mystmd 'nodejs>=24' nodeenv && npm ci && npx playwright install chromium && pip install -e ."
     // "postStartCommand": "jupyter lite serve"
 }

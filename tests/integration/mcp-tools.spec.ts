@@ -29,29 +29,28 @@ async function waitForJupyterLite(page: Page) {
 
 /**
  * Helper to create a new notebook with AI SDK kernel
+ *
+ * Uses the kernel's launcher card, which creates the notebook with that kernel
+ * directly. Driving File > New > Notebook plus the kernel-selection dialog is
+ * fragile: the menu labels are matched by text (which also matches unrelated
+ * launcher help text) and JupyterLab renders both a Notebook and a Console card
+ * for the kernel.
  */
 async function createNotebookWithAIKernel(page: Page) {
-  // Click File menu
-  await page.click('text=File');
-  
-  // Click New > Notebook
-  await page.click('text=New');
-  await page.click('text=Notebook');
-  
-  // Wait for kernel selection dialog
-  await page.waitForSelector('.jp-Dialog', { timeout: 10000 });
-  
-  // Select AI SDK Chat kernel
-  const kernelOption = page.locator('text=AI SDK Chat');
-  if (await kernelOption.isVisible()) {
-    await kernelOption.click();
-    await page.click('button:has-text("Select")');
-  } else {
-    // Close dialog and try via launcher
-    await page.click('button:has-text("Cancel")');
-    throw new Error('AI SDK Chat kernel not found in kernel selection');
+  const launcherCard = page.locator(
+    '.jp-LauncherCard[title="AI SDK Chat"][data-category="Notebook"]',
+  );
+
+  // The launcher is shown in the main area when no tabs are open; open it
+  // explicitly in case the session restored something else.
+  if ((await launcherCard.count()) === 0) {
+    await page.click('[data-command="launcher:create"]');
+    await page.waitForSelector('.jp-Launcher', { timeout: 10000 });
   }
-  
+
+  await expect(launcherCard).toBeVisible({ timeout: 30000 });
+  await launcherCard.click();
+
   // Wait for notebook to be ready
   await page.waitForSelector('.jp-Notebook', { timeout: 10000 });
 }
@@ -115,8 +114,10 @@ test.describe('AI SDK Chat Kernel MCP Integration', () => {
     // Wait for launcher
     await page.waitForSelector('.jp-Launcher', { timeout: 10000 });
     
-    // Look for AI SDK kernel card
-    const kernelCard = page.locator('.jp-LauncherCard:has-text("AI SDK")');
+    // Look for AI SDK kernel card (a Notebook and a Console card are expected)
+    const kernelCard = page.locator(
+      '.jp-LauncherCard[title="AI SDK Chat"][data-category="Notebook"]',
+    );
     await expect(kernelCard).toBeVisible({ timeout: 10000 });
   });
 

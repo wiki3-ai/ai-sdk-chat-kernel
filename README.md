@@ -26,6 +26,9 @@ pip install -e .
 - **Download Progress**: Shows model download progress during WebLLM model loading
 - **Multi-Provider Support**: Works with OpenAI, Anthropic, Google, and other Vercel AI SDK providers
 - **Flexible API Key Management**: Magic command arguments or JupyterLite settings
+- **Tool Calling via MCP Packs**: Enable tool packs (e.g. Wikipedia `wiki-query`) with `%chat mcp enable <pack>`
+- **Context Window Awareness**: Reads the model's context size and scales tool-result truncation to it; retries with a truncated prompt (or returns a partial answer) instead of failing on overflow
+- **Configurable Tool-Call Steps**: `%chat steps <n>` sets how many tool-call iterations a single message may use (default 10)
 
 ## Usage
 
@@ -123,12 +126,37 @@ Or still use magic commands as shown above.
 - `%chat provider <name>` - Set the provider (browser-ai/core, browser-ai/webllm, openai, etc.)
 - `%chat model <name>` - Set the model (provider-specific)
 - `%chat key <api-key>` - Set API key for current provider
+- `%chat steps [n]` - Show or set the max tool-call iterations per message (1-50, default 10)
 - `%chat list` - List available providers
 - `%chat list <provider>` - List available models for a specific provider
 - `%chat list <provider> --filter <pattern>` - Filter models by name pattern
 - `%chat list <provider> --low-resource` - Show only low-resource models
-- `%chat status` - Show current configuration
+- `%chat mcp` - MCP tool management (list / enable / disable / status)
+- `%chat status` - Show current configuration, including context window and step limit
 - `%chat help` - Show help message
+
+### Tool Calling and Context Windows
+
+Models can call tools when a tool pack is enabled:
+
+```python
+%chat mcp enable wiki-query   # Wikipedia search/fetch tools
+%chat mcp status              # Show the enabled tools
+%chat steps 15                # Allow up to 15 tool-call iterations
+```
+
+The kernel sizes its tool-result truncation from the model's context window, which it
+reads from the model configuration:
+
+| Provider | Context window |
+|---|---|
+| `browser-ai/webllm` | `context_window_size` from the model's `prebuiltAppConfig` overrides (4096 if absent) |
+| `browser-ai/core` | 4096 tokens |
+| Cloud providers | 128000 tokens |
+
+If a prompt or a streamed response still exceeds the window, the kernel retries once with a
+truncated prompt (no tools) and, if that happens mid-stream, returns the partial answer with a
+warning instead of erroring. Use `%chat status` to see the active values.
 
 ### Supported Providers
 
@@ -165,15 +193,28 @@ Use `%chat list <provider>` to see all available models for each provider.
 Node.js 22.12+, 24+, or 26+ is required to build and test the project.
 
 ```bash
-# Install npm dependencies (updates package-lock.json)
-npm install
+# Install npm dependencies exactly as locked
+npm ci
 
 # Build the extension
 npm run build
 
 # Install in development mode
 pip install -e .
+
+# Tests
+npm run test:unit          # Vitest (also type-checks)
+npm run test:integration   # Playwright against a served JupyterLite site
 ```
+
+See [`tests/README.md`](tests/README.md) for the integration-test setup.
+
+### Dev Container
+
+`.devcontainer/` builds on `quay.io/jupyter/minimal-notebook:lab-4.6.6` and adds Node.js
+(>= 24), the Chromium system libraries needed by Playwright, and a browser download, so
+both test suites run out of the box. Rebuild the container when bumping `@jupyterlab/*` or
+`@jupyterlite/kernel` — the image tag and the pinned `jupyterlite` version must match them.
 
 ### Version Management
 
