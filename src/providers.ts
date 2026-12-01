@@ -389,10 +389,15 @@ export async function getWebLLMModels(): Promise<ModelInfo[]> {
 
   try {
     // Import prebuiltAppConfig from @mlc-ai/web-llm (the underlying package)
-    const { prebuiltAppConfig } = await import('@mlc-ai/web-llm');
-    
+    const { prebuiltAppConfig, ModelType } = await import('@mlc-ai/web-llm');
+
+    // ModelType is a numeric enum (0 = LLM, 1 = embedding, 2 = VLM). Accept the
+    // string form too, in case the library switches to string values.
+    const isEmbedding = (m: any) =>
+      m.model_type === ModelType?.embedding || m.model_type === 'embedding';
+
     const models: ModelInfo[] = prebuiltAppConfig.model_list
-      .filter((m: any) => m.model_type !== 'embedding') // Filter out embedding models
+      .filter((m: any) => !isEmbedding(m))
       .map((m: any) => ({
         id: m.model_id,
         displayName: m.model_id,

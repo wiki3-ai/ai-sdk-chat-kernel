@@ -188,6 +188,62 @@ warning instead of erroring. Use `%chat status` to see the active values.
 
 Use `%chat list <provider>` to see all available models for each provider.
 
+### Using an Unlisted WebLLM Model
+
+`%chat list browser-ai/webllm` mirrors `prebuiltAppConfig.model_list` from the installed
+`@mlc-ai/web-llm` package (embedding models are filtered out), so a model is selectable only if
+that package ships a record for it. WebLLM can only run MLC-compiled models that have a prebuilt
+WebGPU/wasm library, which is why its catalogue trails the newest releases.
+
+To run a model that isn't listed:
+
+1. **Find an MLC-compiled build on HuggingFace.** Compiled weights live under the
+   [`mlc-ai`](https://huggingface.co/mlc-ai) organization (e.g.
+   `mlc-ai/Qwen2.5-1.5B-Instruct-q4f16_1-MLC`), each with an `mlc-chat-config.json`. The matching
+   wasm library must exist in
+   [`mlc-ai/binary-mlc-llm-libs`](https://github.com/mlc-ai/binary-mlc-llm-libs) under
+   `web-llm-models/<modelVersion>/`.
+
+2. **Copy the model record** for that build from `src/config.ts` in
+   [`mlc-ai/web-llm`](https://github.com/mlc-ai/web-llm). A model can be present on `main` before
+   it appears in an npm release, so check the repo rather than the installed package. A record
+   looks like:
+
+   ```ts
+   {
+     model: "https://huggingface.co/mlc-ai/Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
+     model_id: "Qwen2.5-1.5B-Instruct-q4f16_1-MLC",
+     model_lib:
+       "https://raw.githubusercontent.com/mlc-ai/binary-mlc-llm-libs/main/web-llm-models/v0_2_87/base/Qwen2-1.5B-Instruct-q4f16_1_cs1k-webgpu.wasm",
+     low_resource_required: true,
+     vram_required_MB: 1629.75,
+     overrides: { context_window_size: 4096 },
+   }
+   ```
+
+   `model_lib` must be compiled for the `modelVersion` of the installed package
+   (`node -p "require('@mlc-ai/web-llm').modelVersion"`, currently `v0_2_87/base`).
+   `overrides.context_window_size` is the value the kernel uses to size prompt/tool-result
+   truncation, so keep it accurate.
+
+3. **Register it** by appending the record to `prebuiltAppConfig.model_list` in
+   `src/providers.ts`, before any engine is created:
+
+   ```ts
+   const { prebuiltAppConfig } = await import('@mlc-ai/web-llm');
+   prebuiltAppConfig.model_list.push({
+     /* record from step 2 */
+   });
+   ```
+
+   WebLLM resolves models by `model_id` from that same app config and the kernel lists models from
+   it, so after `npm run build` the model appears in `%chat list browser-ai/webllm` and can be
+   selected with `%chat model <model_id>`. If you would rather not mutate the shared object, the
+   provider also accepts a custom config: `webLLM(modelId, { appConfig })`.
+
+Note that browsers have limited memory/VRAM: models above roughly 4 GB of `vram_required_MB` are
+unlikely to load on typical hardware.
+
 ## Development
 
 Node.js 22.12+, 24+, or 26+ is required to build and test the project.
